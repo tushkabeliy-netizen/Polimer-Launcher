@@ -86,7 +86,7 @@ jobs:
                   val enabled = prefs.getBoolean("sun_enabled", true)
                   AlertDialog.Builder(this)
                       .setTitle("СОЛНЕЧНЫЙ ЦИКЛ / СЕВАСТОПОЛЬ")
-                      .setMessage("Время восхода и заката рассчитывается для Севастополя.\n\nНажмите «Скрыть» или «Показывать», чтобы изменить отображение.")
+                      .setMessage("Время восхода и заката рассчитывается для Севастополя. Нажмите «Скрыть» или «Показывать», чтобы изменить отображение.")
                       .setPositiveButton(if (enabled) "СКРЫТЬ БЛОК" else "ПОКАЗЫВАТЬ БЛОК") { _, _ ->
                           prefs.edit().putBoolean("sun_enabled", !enabled).apply()
                           sunTimes.visibility = if (enabled) View.GONE else View.VISIBLE
@@ -124,7 +124,7 @@ jobs:
               }
 
               private fun toClock(value: String): String {
-                  val match = Regex("(?:T|^)(\\\\d{2}:\\\\d{2})").find(value)
+                  val match = Regex("(?:T|^)([0-9]{2}:[0-9]{2})").find(value)
                   return match?.groupValues?.get(1) ?: value.take(5)
               }
 
