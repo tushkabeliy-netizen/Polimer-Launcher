@@ -145,6 +145,79 @@ jobs:
           print("Sunrise/sunset panel patched; INTERNET permission ensured.")
           PY
 
+
+      - name: Upgrade to a real solar-cycle display
+        shell: bash
+        run: |
+          PROJECT="${{ steps.project.outputs.path }}"
+          python3 - "$PROJECT" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1]) / "app/src/main/java/ru/polymer/launcher/MainActivity.kt"
+          s = p.read_text(encoding="utf-8")
+
+          # v2 returns sunrise/sunset at the JSON root, not inside "results".
+          s = s.replace('val results = JSONObject(body).getJSONObject("results")\n                          val rise = toClock(results.getString("sunrise"))\n                          val set = toClock(results.getString("sunset"))',
+                        'val results = JSONObject(body)\n                          val rise = toClock(results.getString("sunrise"))\n                          val set = toClock(results.getString("sunset"))')
+
+          # Render a real cycle readout: phase, moving sun marker, progress and attribution.
+          s = s.replace('if (::sunTimes.isInitialized) sunTimes.text = "ВОСХОД: $rise     ЗАКАТ: $set"',
+                        'if (::sunTimes.isInitialized) {\n                      getSharedPreferences("polymer", MODE_PRIVATE).edit().putString("sunrise", rise).putString("sunset", set).apply()\n                      refreshSunCycle()\n                  }')
+          s = s.replace('text="ВОСХОД: --:--     ЗАКАТ: --:--"',
+                        'text="СОЛНЕЧНЫЙ ЦИКЛ  /  СЕВАСТОПОЛЬ\\nВосход  --:--      Закат  --:--\\nНочь  ━━━━━━━━━●━━━━━━━━  День\\nSun data by Sunrise-Sunset.org"')
+          # Refresh the solar marker as the clock ticks.
+          clock_line = 'clock.text="%02d:%02d".format(now.get(Calendar.HOUR_OF_DAY),now.get(Calendar.MINUTE))'
+          if clock_line in s and 'refreshSunCycle()' not in s[s.find(clock_line):s.find(clock_line)+180]:
+              s = s.replace(clock_line, clock_line + '\n        if (::sunTimes.isInitialized) refreshSunCycle()')
+          methods = r"""
+              private fun refreshSunCycle() {
+                  if (!::sunTimes.isInitialized) return
+                  val prefs = getSharedPreferences("polymer", MODE_PRIVATE)
+                  val rise = prefs.getString("sunrise", "--:--") ?: "--:--"
+                  val set = prefs.getString("sunset", "--:--") ?: "--:--"
+                  val tz = TimeZone.getTimeZone("Europe/Simferopol")
+                  val now = Calendar.getInstance(tz)
+                  val minuteNow = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+                  fun minutes(value: String): Int {
+                      val parts = value.split(":")
+                      return if (parts.size == 2) (parts[0].toIntOrNull() ?: 0) * 60 + (parts[1].toIntOrNull() ?: 0) else -1
+                  }
+                  val r = minutes(rise); val s = minutes(set)
+                  if (r < 0 || s < 0 || s <= r) {
+                      sunTimes.text = "СОЛНЕЧНЫЙ ЦИКЛ  /  СЕВАСТОПОЛЬ\nВосход  $rise      Закат  $set\nСостояние солнца уточняется\nSun data by Sunrise-Sunset.org"
+                      return
+                  }
+                  val daylight = s - r
+                  val progress = ((minuteNow - r).toFloat() / daylight.toFloat()).coerceIn(0f, 1f)
+                  val slot = (progress * 20).toInt().coerceIn(0, 20)
+                  val track = (0..20).joinToString("") { if (it == slot) "☼" else "━" }
+                  val phase = when {
+                      minuteNow < r -> "НОЧЬ / ДО ВОСХОДА"
+                      minuteNow < r + 45 -> "ВОСХОД"
+                      minuteNow < s - 45 -> "ДЕНЬ"
+                      minuteNow < s -> "ЗАКАТ"
+                      else -> "НОЧЬ / ПОСЛЕ ЗАКАТА"
+                  }
+                  val percent = (progress * 100).toInt()
+                  sunTimes.text = "СОЛНЕЧНЫЙ ЦИКЛ  /  СЕВАСТОПОЛЬ\nВосход  $rise     Закат  $set\n$phase   $track   $percent%\nSun data by Sunrise-Sunset.org"
+              }
+
+          """
+          if "private fun refreshSunCycle()" not in s:
+              anchor = "    private fun setWallpapers(){"
+              if anchor not in s:
+                  raise SystemExit("Cannot find insertion point for solar-cycle renderer")
+              s = s.replace(anchor, methods + anchor)
+          # The API's default is already the coordinate's local timezone; pin the query date to Sevastopol.
+          s = s.replace('val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)',
+                        'val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("Europe/Simferopol") }.format(Calendar.getInstance(TimeZone.getTimeZone("Europe/Simferopol")).time)')
+          # Keep attribution visible and improve panel readability.
+          s = s.replace('textSize=11f; typeface=Typeface.MONOSPACE',
+                        'textSize=10.5f; typeface=Typeface.MONOSPACE; setLineSpacing(5f, 1.0f)')
+          p.write_text(s, encoding="utf-8")
+          print("Solar-cycle renderer and correct v2 response parsing installed.")
+          PY
+
       - name: Build APK
         run: gradle -p "${{ steps.project.outputs.path }}" assembleDebug
 
