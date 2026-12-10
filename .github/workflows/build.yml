@@ -60,6 +60,7 @@ jobs:
           source = project / "app/src/main/java/ru/polymer/launcher/MainActivity.kt"
           s = source.read_text(encoding="utf-8")
           s = s.replace("import java.util.concurrent.TimeUnit", """import java.util.concurrent.TimeUnit
+          import java.util.TimeZone
           import java.net.HttpURLConnection
           import java.net.URL
           import org.json.JSONObject
