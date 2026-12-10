@@ -49,17 +49,101 @@ jobs:
           EOF
 
 
-      - name: Inspect Android source
+      - name: Add Sevastopol sunrise and sunset panel
         shell: bash
         run: |
           PROJECT="${{ steps.project.outputs.path }}"
-          echo "=== SOURCE FILES ==="
-          find "$PROJECT/app/src" -type f | sort
-          echo "=== KOTLIN SOURCES ==="
-          while IFS= read -r file; do
-            echo "===== $file ====="
-            cat "$file"
-          done < <(find "$PROJECT/app/src" -type f -name '*.kt' | sort)
+          python3 - "$PROJECT" <<'PY'
+          from pathlib import Path
+          import sys
+          project = Path(sys.argv[1])
+          source = project / "app/src/main/java/ru/polymer/launcher/MainActivity.kt"
+          s = source.read_text(encoding="utf-8")
+          s = s.replace("import java.util.concurrent.TimeUnit", """import java.util.concurrent.TimeUnit
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import org.json.JSONObject
+          import android.os.Handler
+          import android.os.Looper""")
+          s = s.replace("    private lateinit var date: TextView", """    private lateinit var date: TextView
+              private lateinit var sunTimes: TextView
+              private val uiHandler = Handler(Looper.getMainLooper())""")
+          s = s.replace("scheduleDailyWallpaper(); buildUi(); updateTime(); root.post(tick)", "scheduleDailyWallpaper(); buildUi(); updateTime(); loadSunTimes(); root.post(tick)")
+          s = s.replace("        date=TextView(this).apply { setTextColor(0xFFB9D8E8.toInt()); textSize=12f; typeface=Typeface.MONOSPACE; setPadding(1,0,0,12) }", """        date=TextView(this).apply { setTextColor(0xFFB9D8E8.toInt()); textSize=12f; typeface=Typeface.MONOSPACE; setPadding(1,0,0,5) }
+                  sunTimes=TextView(this).apply {
+                      text="ВОСХОД: --:--     ЗАКАТ: --:--"
+                      setTextColor(0xFFFFD16B.toInt()); textSize=11f; typeface=Typeface.MONOSPACE
+                      setPadding(10,9,10,9); background=panel(0x99202F3A.toInt(),0x88FFC45C.toInt())
+                      setOnClickListener { showSunSettings() }
+                      setOnLongClickListener { showSunSettings(); true }
+                  }""")
+          s = s.replace("shade.addView(top); shade.addView(sub); shade.addView(clock); shade.addView(date); shade.addView(countdown)", "shade.addView(top); shade.addView(sub); shade.addView(clock); shade.addView(date); shade.addView(sunTimes); shade.addView(countdown)")
+          s = s.replace('clock.text="%02d:%02d:%02d".format(now.get(Calendar.HOUR_OF_DAY),now.get(Calendar.MINUTE),now.get(Calendar.SECOND))', 'clock.text="%02d:%02d".format(now.get(Calendar.HOUR_OF_DAY),now.get(Calendar.MINUTE))')
+          anchor = "    private fun setWallpapers(){"
+          methods = '''
+              private fun showSunSettings() {
+                  val prefs = getSharedPreferences("polymer", MODE_PRIVATE)
+                  val enabled = prefs.getBoolean("sun_enabled", true)
+                  AlertDialog.Builder(this)
+                      .setTitle("СОЛНЕЧНЫЙ ЦИКЛ / СЕВАСТОПОЛЬ")
+                      .setMessage("Время восхода и заката рассчитывается для Севастополя.\n\nНажмите «Скрыть» или «Показывать», чтобы изменить отображение.")
+                      .setPositiveButton(if (enabled) "СКРЫТЬ БЛОК" else "ПОКАЗЫВАТЬ БЛОК") { _, _ ->
+                          prefs.edit().putBoolean("sun_enabled", !enabled).apply()
+                          sunTimes.visibility = if (enabled) View.GONE else View.VISIBLE
+                      }
+                      .setNegativeButton("ЗАКРЫТЬ", null).show()
+              }
+
+              private fun loadSunTimes() {
+                  val prefs = getSharedPreferences("polymer", MODE_PRIVATE)
+                  sunTimes.visibility = if (prefs.getBoolean("sun_enabled", true)) View.VISIBLE else View.GONE
+                  val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+                  val cachedDate = prefs.getString("sun_date", "")
+                  val cachedRise = prefs.getString("sunrise", "--:--") ?: "--:--"
+                  val cachedSet = prefs.getString("sunset", "--:--") ?: "--:--"
+                  if (cachedDate == today) showSunValues(cachedRise, cachedSet)
+                  Thread {
+                      var connection: HttpURLConnection? = null
+                      try {
+                          val url = URL("https://api.sunrise-sunset.org/v2?lat=44.6167&lng=33.5254&date=" + today)
+                          connection = (url.openConnection() as HttpURLConnection).apply {
+                              connectTimeout = 10000; readTimeout = 10000; requestMethod = "GET"
+                              setRequestProperty("Accept", "application/json")
+                          }
+                          if (connection.responseCode !in 200..299) throw IllegalStateException("HTTP " + connection.responseCode)
+                          val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                          val results = JSONObject(body).getJSONObject("results")
+                          val rise = toClock(results.getString("sunrise"))
+                          val set = toClock(results.getString("sunset"))
+                          prefs.edit().putString("sun_date", today).putString("sunrise", rise).putString("sunset", set).apply()
+                          uiHandler.post { showSunValues(rise, set) }
+                      } catch (_: Exception) {
+                          uiHandler.post { showSunValues(cachedRise, cachedSet) }
+                      } finally { connection?.disconnect() }
+                  }.start()
+              }
+
+              private fun toClock(value: String): String {
+                  val match = Regex("(?:T|^)(\\\\d{2}:\\\\d{2})").find(value)
+                  return match?.groupValues?.get(1) ?: value.take(5)
+              }
+
+              private fun showSunValues(rise: String, set: String) {
+                  if (::sunTimes.isInitialized) sunTimes.text = "ВОСХОД: $rise     ЗАКАТ: $set"
+              }
+
+          '''
+          if "private fun loadSunTimes()" not in s:
+              if anchor not in s: raise SystemExit("Cannot find insertion point in MainActivity.kt")
+              s = s.replace(anchor, methods + anchor)
+          source.write_text(s, encoding="utf-8")
+          manifest = project / "app/src/main/AndroidManifest.xml"
+          m = manifest.read_text(encoding="utf-8")
+          if "android.permission.INTERNET" not in m:
+              m = m.replace("<application", '<uses-permission android:name="android.permission.INTERNET" />\\n    <application', 1)
+          manifest.write_text(m, encoding="utf-8")
+          print("Sunrise/sunset panel patched; INTERNET permission ensured.")
+          PY
 
       - name: Build APK
         run: gradle -p "${{ steps.project.outputs.path }}" assembleDebug
