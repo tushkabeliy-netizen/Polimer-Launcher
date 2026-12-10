@@ -26,15 +26,35 @@ jobs:
         run: unzip PolymerLauncher_project_download.zip -d extracted
 
       - name: Find Gradle project
-        run: find extracted -name settings.gradle -o -name settings.gradle.kts
-
-      - name: Build APK
+        id: project
+        shell: bash
         run: |
           PROJECT=$(dirname "$(find extracted -name settings.gradle -o -name settings.gradle.kts | head -n 1)")
-          gradle -p "$PROJECT" assembleDebug
+          echo "path=$PROJECT" >> "$GITHUB_OUTPUT"
+          echo "Found Gradle project: $PROJECT"
+
+      - name: Align Java and Kotlin JVM targets
+        shell: bash
+        run: |
+          PROJECT="${{ steps.project.outputs.path }}"
+          cat >> "$PROJECT/app/build.gradle.kts" <<'EOF'
+
+          // CI compatibility: match Java bytecode target to Kotlin JVM 17.
+          android {
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle -p "${{ steps.project.outputs.path }}" assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Polymer-APK
-          path: extracted/**/*.apk
+          path: ${{ steps.project.outputs.path }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
