@@ -48,6 +48,19 @@ jobs:
           }
           EOF
 
+
+      - name: Inspect Android source
+        shell: bash
+        run: |
+          PROJECT="${{ steps.project.outputs.path }}"
+          echo "=== SOURCE FILES ==="
+          find "$PROJECT/app/src" -type f | sort
+          echo "=== KOTLIN SOURCES ==="
+          while IFS= read -r file; do
+            echo "===== $file ====="
+            cat "$file"
+          done < <(find "$PROJECT/app/src" -type f -name '*.kt' | sort)
+
       - name: Build APK
         run: gradle -p "${{ steps.project.outputs.path }}" assembleDebug
 
