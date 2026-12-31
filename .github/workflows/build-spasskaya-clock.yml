@@ -1,7 +1,7 @@
 name: Build Spasskaya Clock APK
 on:
   push:
-    branches: [spasskaya-clock-app]
+    branches: [main, spasskaya-clock-app]
     paths: ['SpasskayaClock/**']
   workflow_dispatch:
 permissions:
