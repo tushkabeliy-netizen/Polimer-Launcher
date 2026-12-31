@@ -1,0 +1,1 @@
+Build the Spasskaya Clock Android APK from this standalone project.
