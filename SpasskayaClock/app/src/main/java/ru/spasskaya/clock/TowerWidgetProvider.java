@@ -20,10 +20,30 @@ public class TowerWidgetProvider extends AppWidgetProvider {
         updateAll(c, m, ids);
         schedule(c);
     }
+    @Override public void onEnabled(Context c) {
+        super.onEnabled(c);
+        schedule(c);
+    }
+    @Override public void onDisabled(Context c) {
+        cancelSchedule(c);
+        super.onDisabled(c);
+    }
+    private static void cancelSchedule(Context c) {
+        AlarmManager am = (AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
+        Intent i = new Intent(c, TowerWidgetProvider.class).setAction(TICK);
+        PendingIntent p = PendingIntent.getBroadcast(c, 71, i,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        am.cancel(p);
+        p.cancel();
+    }
     @Override public void onReceive(Context c, Intent i) {
         super.onReceive(c, i);
         String a = i.getAction();
-        if (TICK.equals(a) || Intent.ACTION_TIME_CHANGED.equals(a) ||
+        if (Intent.ACTION_BOOT_COMPLETED.equals(a)) {
+            AppWidgetManager m = AppWidgetManager.getInstance(c);
+            updateAll(c, m, m.getAppWidgetIds(new ComponentName(c, TowerWidgetProvider.class)));
+            schedule(c);
+        } else if (TICK.equals(a) || Intent.ACTION_TIME_CHANGED.equals(a) ||
             Intent.ACTION_TIMEZONE_CHANGED.equals(a) || Intent.ACTION_DATE_CHANGED.equals(a)) {
             AppWidgetManager m = AppWidgetManager.getInstance(c);
             updateAll(c, m, m.getAppWidgetIds(new ComponentName(c, TowerWidgetProvider.class)));
@@ -36,6 +56,10 @@ public class TowerWidgetProvider extends AppWidgetProvider {
         for (int id : ids) {
             RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.widget_tower);
             v.setImageViewBitmap(R.id.tower_image, b);
+            Intent open = new Intent(c, MainActivity.class);
+            PendingIntent tap = PendingIntent.getActivity(c, id, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            v.setOnClickPendingIntent(R.id.tower_image, tap);
             m.updateAppWidget(id, v);
         }
     }
